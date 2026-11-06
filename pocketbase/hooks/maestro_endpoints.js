@@ -2,105 +2,84 @@
 // INTEGRAÇÃO MAESTRO (ADAPTA) — V MED BRASIL
 // Endpoints de leitura e webhook de leads protegidos por token.
 // O token mora em integration_secrets (coleção fechada).
+//
+// NOTA: o JSVM do PocketBase executa cada callback em um pool separado,
+// então toda a lógica fica INLINE dentro do handler (nada no topo).
 // ============================================================
-
-const SECRETS = 'integration_secrets'
-
-function readSecret(key) {
-  try {
-    const rec = $app.findFirstRecordByData(SECRETS, 'key', key)
-    return (rec.getString('value_text') || '').trim()
-  } catch (_) {
-    return ''
-  }
-}
-
-function writeSecret(key, value) {
-  let rec = null
-  try {
-    rec = $app.findFirstRecordByData(SECRETS, 'key', key)
-  } catch (_) {}
-  if (!rec) {
-    const col = $app.findCollectionByNameOrId(SECRETS)
-    rec = new Record(col)
-    rec.set('key', key)
-  }
-  rec.set('value_text', value)
-  $app.save(rec)
-}
-
-// Extrai o token do request (query, x-maestro-token ou Bearer)
-function extractToken(e) {
-  const queryToken = (e.request.url.query().get('token') || '').trim()
-  const headerAuth = (e.request.header.get('Authorization') || '').trim()
-  const headerCustom = (e.request.header.get('x-maestro-token') || '').trim()
-
-  let provided = queryToken || headerCustom
-  if (!provided && headerAuth.startsWith('Bearer ')) {
-    provided = headerAuth.substring(7).trim()
-  } else if (!provided && headerAuth) {
-    provided = headerAuth
-  }
-  return provided
-}
-
-// Valida o token; devolve null quando OK ou a resposta de erro
-function guard(e) {
-  const provided = extractToken(e)
-  if (!provided) {
-    return e.json(401, {
-      success: false,
-      error: 'Token não fornecido. Envie Authorization: Bearer <token>',
-    })
-  }
-  if (readSecret('maestro_token_status') === 'revoked') {
-    return e.json(401, {
-      success: false,
-      error: 'Token do Maestro revogado. Gere uma nova credencial no painel admin.',
-    })
-  }
-  const configured = readSecret('maestro_integration_token')
-  if (!configured || provided !== configured) {
-    return e.json(401, { success: false, error: 'Token inválido ou expirado.' })
-  }
-  return null
-}
-
-function isAdmin(record) {
-  if (!record) return false
-  if (record.collectionName === '_superusers') return true
-  const role = record.getString ? record.getString('role') : record.get('role')
-  return role === 'admin'
-}
 
 // ------------------------------------------------------------
 // POST /backend/v1/n8n-webhook — recebe leads do Maestro/n8n
 // ------------------------------------------------------------
 routerAdd('POST', '/backend/v1/n8n-webhook', (e) => {
-  const body = e.requestInfo().body || {}
+  // --- credenciais (inline) ---
+  var queryToken = (e.request.url.query().get('token') || '').trim()
+  var headerAuth = (e.request.header.get('Authorization') || '').trim()
+  var headerCustom = (e.request.header.get('x-maestro-token') || '').trim()
+  var providedToken = queryToken || headerCustom
+  if (!providedToken && headerAuth.indexOf('Bearer ') === 0) {
+    providedToken = headerAuth.substring(7).trim()
+  } else if (!providedToken && headerAuth) {
+    providedToken = headerAuth
+  }
 
-  // Se o payload vem do Maestro, exige token válido
-  const leadsArr = Array.isArray(body.leads) ? body.leads : null
-  const looksMaestro =
-    !!extractToken(e) ||
-    (leadsArr &&
-      leadsArr.some((l) =>
-        String(l && l.source ? l.source : '')
-          .toLowerCase()
-          .trim()
-          .startsWith('maestro'),
-      )) ||
+  var configuredToken = ''
+  try {
+    var tokenRec = $app.findFirstRecordByData(
+      'integration_secrets',
+      'key',
+      'maestro_integration_token',
+    )
+    configuredToken = (tokenRec.getString('value_text') || '').trim()
+  } catch (_) {}
+
+  var tokenStatus = ''
+  try {
+    var statusRec = $app.findFirstRecordByData('integration_secrets', 'key', 'maestro_token_status')
+    tokenStatus = (statusRec.getString('value_text') || '').trim()
+  } catch (_) {}
+
+  var body = e.requestInfo().body || {}
+  var leadsArr = Array.isArray(body.leads) ? body.leads : null
+
+  var looksMaestro = false
+  if (providedToken) looksMaestro = true
+  if (!looksMaestro && leadsArr) {
+    for (var i = 0; i < leadsArr.length; i++) {
+      var s = String((leadsArr[i] && leadsArr[i].source) || '')
+        .toLowerCase()
+        .trim()
+      if (s.indexOf('maestro') === 0) looksMaestro = true
+    }
+  }
+  if (
+    !looksMaestro &&
     String(body.source || '')
       .toLowerCase()
       .trim()
-      .startsWith('maestro')
-
-  if (looksMaestro) {
-    const blocked = guard(e)
-    if (blocked) return blocked
+      .indexOf('maestro') === 0
+  ) {
+    looksMaestro = true
   }
 
-  const validSources = [
+  if (looksMaestro) {
+    if (!providedToken) {
+      return e.json(401, {
+        success: false,
+        error: 'Token não fornecido. Envie Authorization: Bearer <token>',
+      })
+    }
+    if (tokenStatus === 'revoked') {
+      return e.json(401, {
+        success: false,
+        error: 'Token do Maestro revogado. Gere uma nova credencial no painel admin.',
+      })
+    }
+    if (!configuredToken || providedToken !== configuredToken) {
+      return e.json(401, { success: false, error: 'Token inválido ou expirado.' })
+    }
+  }
+
+  var validSources = [
     'maestro',
     'site',
     'whatsapp',
@@ -112,67 +91,71 @@ routerAdd('POST', '/backend/v1/n8n-webhook', (e) => {
   ]
 
   function normalizePhone(raw) {
-    let digits = String(raw || '').replace(/\D/g, '')
+    var digits = String(raw === undefined || raw === null ? '' : raw).replace(/\D/g, '')
     if (digits.length < 8) return ''
     if (digits.length === 10 || digits.length === 11) digits = '55' + digits
-    if (digits.startsWith('55') && digits.length === 12) {
+    if (digits.indexOf('55') === 0 && digits.length === 12) {
       digits = '55' + digits.substring(2, 4) + '9' + digits.substring(4)
     }
     return digits
   }
 
   function processLead(item) {
-    const rawPhone = item.phone !== undefined && item.phone !== null ? item.phone : item.telefone
-    const rawName = item.nome !== undefined ? item.nome : item.name
-    const rawEmail = item.email || ''
-    const messageText = item.mensagem !== undefined ? item.mensagem : item.message || ''
-    const rawDate = item.data !== undefined ? item.data : item.date || ''
-    const rawType = item.type || 'individual'
+    var rawPhone = item.phone !== undefined && item.phone !== null ? item.phone : item.telefone
+    var rawName = item.nome !== undefined ? item.nome : item.name
+    var email = String(item.email || '').trim()
+    var messageText = item.mensagem !== undefined ? item.mensagem : item.message || ''
+    var rawDate = item.data !== undefined ? item.data : item.date || ''
+    var rawType = item.type || 'individual'
 
-    let source = String(item.source || '')
+    var source = String(item.source || '')
       .toLowerCase()
       .trim()
     if (!source || validSources.indexOf(source) === -1) source = 'maestro'
 
-    const phone = normalizePhone(rawPhone)
-    const email = String(rawEmail || '').trim()
-    const name = String(rawName || '').trim()
+    var phone = normalizePhone(rawPhone)
+    var name = String(rawName === undefined || rawName === null ? '' : rawName).trim()
 
     if (!name) return { success: false, error: "O campo 'nome' é obrigatório." }
     if (!phone && !email) {
       return { success: false, error: "Informe 'phone' ou 'email' para contato." }
     }
 
-    // Dedupe: por phone (se houver) ou por email
-    let existing = null
+    var existing = null
     if (phone) {
       try {
-        const recs = $app.findRecordsByFilter('registration_leads', `phone = '${phone}'`, '', 1, 0)
-        if (recs.length > 0) existing = recs[0]
-      } catch (_) {}
-    }
-    if (!existing && email) {
-      try {
-        const recs = $app.findRecordsByFilter(
+        var byPhone = $app.findRecordsByFilter(
           'registration_leads',
-          `email = '${email.replace(/'/g, '')}'`,
+          "phone = '" + phone + "'",
           '',
           1,
           0,
         )
-        if (recs.length > 0) existing = recs[0]
+        if (byPhone.length > 0) existing = byPhone[0]
+      } catch (_) {}
+    }
+    if (!existing && email) {
+      try {
+        var safeEmail = email.replace(/'/g, '')
+        var byEmail = $app.findRecordsByFilter(
+          'registration_leads',
+          "email = '" + safeEmail + "'",
+          '',
+          1,
+          0,
+        )
+        if (byEmail.length > 0) existing = byEmail[0]
       } catch (_) {}
     }
 
     try {
       if (existing) {
-        // Atualiza só o que veio e está vazio/diferente
         if (name && existing.getString('name') !== name) existing.set('name', name)
         if (phone && !existing.getString('phone')) existing.set('phone', phone)
         if (email && !existing.getString('email')) existing.set('email', email)
-        if (messageText) {
-          const meta = existing.get('metadata') || {}
-          meta.maestro_message = messageText
+        if (messageText || rawDate) {
+          var meta = existing.get('metadata') || {}
+          if (messageText) meta.maestro_message = messageText
           if (rawDate) meta.maestro_date = rawDate
           existing.set('metadata', meta)
         }
@@ -186,8 +169,8 @@ routerAdd('POST', '/backend/v1/n8n-webhook', (e) => {
         }
       }
 
-      const col = $app.findCollectionByNameOrId('registration_leads')
-      const rec = new Record(col)
+      var col = $app.findCollectionByNameOrId('registration_leads')
+      var rec = new Record(col)
       rec.set('name', name)
       rec.set('email', email || phone + '@sem-email.local')
       rec.set('phone', phone)
@@ -214,19 +197,22 @@ routerAdd('POST', '/backend/v1/n8n-webhook', (e) => {
         phone: phone,
       }
     } catch (err) {
-      return { success: false, error: String(err && err.message ? err.message : err) }
+      return {
+        success: false,
+        error: String(err && err.message ? err.message : err),
+      }
     }
   }
 
   if (leadsArr) {
-    let created = 0
-    let updated = 0
-    let skipped = 0
-    let failed = 0
-    const results = []
+    var created = 0
+    var updated = 0
+    var skipped = 0
+    var failed = 0
+    var results = []
 
-    for (let i = 0; i < leadsArr.length; i++) {
-      const res = processLead(leadsArr[i] || {})
+    for (var j = 0; j < leadsArr.length; j++) {
+      var res = processLead(leadsArr[j] || {})
       if (res.success) {
         if (res.action === 'created') created++
         else if (res.action === 'updated') updated++
@@ -249,7 +235,7 @@ routerAdd('POST', '/backend/v1/n8n-webhook', (e) => {
     })
   }
 
-  const single = processLead(body)
+  var single = processLead(body)
   if (!single.success) return e.json(400, { success: false, error: single.error })
   return e.json(200, { success: true, mode: 'single', action: single.action, lead: single })
 })
@@ -258,22 +244,62 @@ routerAdd('POST', '/backend/v1/n8n-webhook', (e) => {
 // GET /backend/v1/leads — últimos leads (?source=, ?limit=)
 // ------------------------------------------------------------
 routerAdd('GET', '/backend/v1/leads', (e) => {
-  const blocked = guard(e)
-  if (blocked) return blocked
+  var queryToken = (e.request.url.query().get('token') || '').trim()
+  var headerAuth = (e.request.header.get('Authorization') || '').trim()
+  var headerCustom = (e.request.header.get('x-maestro-token') || '').trim()
+  var providedToken = queryToken || headerCustom
+  if (!providedToken && headerAuth.indexOf('Bearer ') === 0) {
+    providedToken = headerAuth.substring(7).trim()
+  } else if (!providedToken && headerAuth) {
+    providedToken = headerAuth
+  }
 
-  const query = e.request.url.query()
-  const source = (query.get('source') || '').trim()
-  const limitParam = parseInt(query.get('limit') || '50', 10)
-  const limit = Math.max(1, Math.min(200, isNaN(limitParam) ? 50 : limitParam))
+  if (!providedToken) {
+    return e.json(401, {
+      success: false,
+      error: 'Token não fornecido. Envie Authorization: Bearer <token>',
+    })
+  }
 
-  let filter = "id != ''"
-  if (source) filter = `source = '${source.replace(/'/g, '')}'`
+  var configuredToken = ''
+  try {
+    var tokenRec = $app.findFirstRecordByData(
+      'integration_secrets',
+      'key',
+      'maestro_integration_token',
+    )
+    configuredToken = (tokenRec.getString('value_text') || '').trim()
+  } catch (_) {}
+
+  var tokenStatus = ''
+  try {
+    var statusRec = $app.findFirstRecordByData('integration_secrets', 'key', 'maestro_token_status')
+    tokenStatus = (statusRec.getString('value_text') || '').trim()
+  } catch (_) {}
+
+  if (tokenStatus === 'revoked') {
+    return e.json(401, {
+      success: false,
+      error: 'Token do Maestro revogado. Gere uma nova credencial no painel admin.',
+    })
+  }
+  if (!configuredToken || providedToken !== configuredToken) {
+    return e.json(401, { success: false, error: 'Token inválido ou expirado.' })
+  }
+
+  var query = e.request.url.query()
+  var source = (query.get('source') || '').trim()
+  var limitParam = parseInt(query.get('limit') || '50', 10)
+  var limit = Math.max(1, Math.min(200, isNaN(limitParam) ? 50 : limitParam))
+
+  var filter = "id != ''"
+  if (source) filter = "source = '" + source.replace(/'/g, '') + "'"
 
   try {
-    const records = $app.findRecordsByFilter('registration_leads', filter, '-created', limit, 0)
-    const leads = []
-    for (let i = 0; i < records.length; i++) {
-      const r = records[i]
+    var records = $app.findRecordsByFilter('registration_leads', filter, '-created', limit, 0)
+    var leads = []
+    for (var i = 0; i < records.length; i++) {
+      var r = records[i]
       leads.push({
         id: r.id,
         nome: r.getString('name'),
@@ -300,16 +326,56 @@ routerAdd('GET', '/backend/v1/leads', (e) => {
 // GET /backend/v1/leads/count — contagem (?periodo=hoje|7d|30d)
 // ------------------------------------------------------------
 routerAdd('GET', '/backend/v1/leads/count', (e) => {
-  const blocked = guard(e)
-  if (blocked) return blocked
+  var queryToken = (e.request.url.query().get('token') || '').trim()
+  var headerAuth = (e.request.header.get('Authorization') || '').trim()
+  var headerCustom = (e.request.header.get('x-maestro-token') || '').trim()
+  var providedToken = queryToken || headerCustom
+  if (!providedToken && headerAuth.indexOf('Bearer ') === 0) {
+    providedToken = headerAuth.substring(7).trim()
+  } else if (!providedToken && headerAuth) {
+    providedToken = headerAuth
+  }
 
-  const periodo = (e.request.url.query().get('periodo') || '').toLowerCase().trim()
+  if (!providedToken) {
+    return e.json(401, {
+      success: false,
+      error: 'Token não fornecido. Envie Authorization: Bearer <token>',
+    })
+  }
+
+  var configuredToken = ''
+  try {
+    var tokenRec = $app.findFirstRecordByData(
+      'integration_secrets',
+      'key',
+      'maestro_integration_token',
+    )
+    configuredToken = (tokenRec.getString('value_text') || '').trim()
+  } catch (_) {}
+
+  var tokenStatus = ''
+  try {
+    var statusRec = $app.findFirstRecordByData('integration_secrets', 'key', 'maestro_token_status')
+    tokenStatus = (statusRec.getString('value_text') || '').trim()
+  } catch (_) {}
+
+  if (tokenStatus === 'revoked') {
+    return e.json(401, {
+      success: false,
+      error: 'Token do Maestro revogado. Gere uma nova credencial no painel admin.',
+    })
+  }
+  if (!configuredToken || providedToken !== configuredToken) {
+    return e.json(401, { success: false, error: 'Token inválido ou expirado.' })
+  }
+
+  var periodo = (e.request.url.query().get('periodo') || '').toLowerCase().trim()
 
   try {
-    const totalAll = $app.countRecords('registration_leads')
+    var totalAll = $app.countRecords('registration_leads')
 
-    const now = new Date()
-    let startDate = null
+    var now = new Date()
+    var startDate = null
     if (periodo === 'hoje' || periodo === 'today') {
       startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate())
         .toISOString()
@@ -327,54 +393,54 @@ routerAdd('GET', '/backend/v1/leads/count', (e) => {
         .substring(0, 19)
     }
 
-    let countPeriodo = totalAll
+    var countPeriodo = totalAll
     if (startDate) {
       try {
-        countPeriodo = $app.countRecords('registration_leads', `created >= '${startDate}'`)
+        countPeriodo = $app.countRecords('registration_leads', "created >= '" + startDate + "'")
       } catch (_) {
         countPeriodo = 0
       }
     }
 
-    const byStatus = []
+    var byStatus = []
     try {
-      const rows = arrayOf(new DynamicModel({ status: '', count: 0 }))
+      var rows = arrayOf(new DynamicModel({ status: '', count: 0 }))
       $app
         .db()
         .newQuery(
           'SELECT status, COUNT(*) as count FROM registration_leads GROUP BY status ORDER BY count DESC',
         )
         .all(rows)
-      for (let i = 0; i < rows.length; i++) {
+      for (var i = 0; i < rows.length; i++) {
         byStatus.push({ status: rows[i].status, count: rows[i].count })
       }
     } catch (_) {}
 
-    const bySource = []
+    var bySource = []
     try {
-      const rows = arrayOf(new DynamicModel({ source: '', count: 0 }))
+      var srows = arrayOf(new DynamicModel({ source: '', count: 0 }))
       $app
         .db()
         .newQuery(
           'SELECT source, COUNT(*) as count FROM registration_leads GROUP BY source ORDER BY count DESC',
         )
-        .all(rows)
-      for (let i = 0; i < rows.length; i++) {
-        bySource.push({ source: rows[i].source, count: rows[i].count })
+        .all(srows)
+      for (var k = 0; k < srows.length; k++) {
+        bySource.push({ source: srows[k].source, count: srows[k].count })
       }
     } catch (_) {}
 
-    const byType = []
+    var byType = []
     try {
-      const rows = arrayOf(new DynamicModel({ type: '', count: 0 }))
+      var trows = arrayOf(new DynamicModel({ type: '', count: 0 }))
       $app
         .db()
         .newQuery(
           'SELECT type, COUNT(*) as count FROM registration_leads GROUP BY type ORDER BY count DESC',
         )
-        .all(rows)
-      for (let i = 0; i < rows.length; i++) {
-        byType.push({ type: rows[i].type, count: rows[i].count })
+        .all(trows)
+      for (var m = 0; m < trows.length; m++) {
+        byType.push({ type: trows[m].type, count: trows[m].count })
       }
     } catch (_) {}
 
@@ -397,28 +463,68 @@ routerAdd('GET', '/backend/v1/leads/count', (e) => {
 
 // ------------------------------------------------------------
 // GET /backend/v1/groups — agrupamentos por especialidade/categoria
-// (V MED não tem grupos de WhatsApp; agrupa leads por especialidade
-//  registrada em metadata, que é o equivalente funcional aqui)
 // ------------------------------------------------------------
 routerAdd('GET', '/backend/v1/groups', (e) => {
-  const blocked = guard(e)
-  if (blocked) return blocked
+  var queryToken = (e.request.url.query().get('token') || '').trim()
+  var headerAuth = (e.request.header.get('Authorization') || '').trim()
+  var headerCustom = (e.request.header.get('x-maestro-token') || '').trim()
+  var providedToken = queryToken || headerCustom
+  if (!providedToken && headerAuth.indexOf('Bearer ') === 0) {
+    providedToken = headerAuth.substring(7).trim()
+  } else if (!providedToken && headerAuth) {
+    providedToken = headerAuth
+  }
+
+  if (!providedToken) {
+    return e.json(401, {
+      success: false,
+      error: 'Token não fornecido. Envie Authorization: Bearer <token>',
+    })
+  }
+
+  var configuredToken = ''
+  try {
+    var tokenRec = $app.findFirstRecordByData(
+      'integration_secrets',
+      'key',
+      'maestro_integration_token',
+    )
+    configuredToken = (tokenRec.getString('value_text') || '').trim()
+  } catch (_) {}
+
+  var tokenStatus = ''
+  try {
+    var statusRec = $app.findFirstRecordByData('integration_secrets', 'key', 'maestro_token_status')
+    tokenStatus = (statusRec.getString('value_text') || '').trim()
+  } catch (_) {}
+
+  if (tokenStatus === 'revoked') {
+    return e.json(401, {
+      success: false,
+      error: 'Token do Maestro revogado. Gere uma nova credencial no painel admin.',
+    })
+  }
+  if (!configuredToken || providedToken !== configuredToken) {
+    return e.json(401, { success: false, error: 'Token inválido ou expirado.' })
+  }
 
   try {
-    const records = $app.findRecordsByFilter('registration_leads', "id != ''", '-created', 2000, 0)
-    const map = {}
-    for (let i = 0; i < records.length; i++) {
-      const r = records[i]
-      const meta = r.get('metadata') || {}
-      const key = meta.specialty || meta.category || r.getString('type') || 'sem_categoria'
-      if (!map[key]) map[key] = { name: key, leads_count: 0, last_lead_at: '' }
+    var records = $app.findRecordsByFilter('registration_leads', "id != ''", '-created', 2000, 0)
+    var map = {}
+    for (var i = 0; i < records.length; i++) {
+      var r = records[i]
+      var meta = r.get('metadata') || {}
+      var key = meta.specialty || meta.category || r.getString('type') || 'sem_categoria'
+      if (!map[key]) map[key] = { name: key, group_name: key, leads_count: 0, last_lead_at: '' }
       map[key].leads_count++
-      const created = r.getString('created')
+      var created = r.getString('created')
       if (created > map[key].last_lead_at) map[key].last_lead_at = created
     }
 
-    const groups = []
-    for (const k in map) groups.push(map[k])
+    var groups = []
+    for (var k in map) {
+      if (map.hasOwnProperty(k)) groups.push(map[k])
+    }
     groups.sort(function (a, b) {
       return b.leads_count - a.leads_count
     })
@@ -439,10 +545,30 @@ routerAdd(
   'GET',
   '/backend/v1/maestro-token/status',
   (e) => {
-    if (!isAdmin(e.auth)) return e.forbiddenError('Apenas administradores.')
+    var authRecord = e.auth
+    if (!authRecord) return e.unauthorizedError('Autenticação necessária.')
 
-    const raw = readSecret('maestro_integration_token')
-    const status = readSecret('maestro_token_status') || 'active'
+    var role = authRecord.getString ? authRecord.getString('role') : authRecord.get('role')
+    var isSuperuser = authRecord.collectionName === '_superusers'
+    if (!isSuperuser && role !== 'admin') {
+      return e.forbiddenError('Apenas administradores.')
+    }
+
+    var raw = ''
+    try {
+      var rec = $app.findFirstRecordByData(
+        'integration_secrets',
+        'key',
+        'maestro_integration_token',
+      )
+      raw = (rec.getString('value_text') || '').trim()
+    } catch (_) {}
+
+    var status = 'active'
+    try {
+      var srec = $app.findFirstRecordByData('integration_secrets', 'key', 'maestro_token_status')
+      status = (srec.getString('value_text') || 'active').trim()
+    } catch (_) {}
 
     return e.json(200, {
       success: true,
@@ -462,10 +588,31 @@ routerAdd(
   'POST',
   '/backend/v1/maestro-token',
   (e) => {
-    if (!isAdmin(e.auth)) return e.forbiddenError('Apenas administradores.')
+    var authRecord = e.auth
+    if (!authRecord) return e.unauthorizedError('Autenticação necessária.')
 
-    const body = e.requestInfo().body || {}
-    const action = String(body.action || '')
+    var role = authRecord.getString ? authRecord.getString('role') : authRecord.get('role')
+    var isSuperuser = authRecord.collectionName === '_superusers'
+    if (!isSuperuser && role !== 'admin') {
+      return e.forbiddenError('Apenas administradores.')
+    }
+
+    function writeSecret(key, value) {
+      var rec = null
+      try {
+        rec = $app.findFirstRecordByData('integration_secrets', 'key', key)
+      } catch (_) {}
+      if (!rec) {
+        var col = $app.findCollectionByNameOrId('integration_secrets')
+        rec = new Record(col)
+        rec.set('key', key)
+      }
+      rec.set('value_text', value)
+      $app.save(rec)
+    }
+
+    var body = e.requestInfo().body || {}
+    var action = String(body.action || '')
       .toLowerCase()
       .trim()
 
@@ -480,7 +627,7 @@ routerAdd(
     }
 
     if (action === 'regenerate') {
-      const raw = 'mst_live_' + $security.randomString(32)
+      var raw = 'mst_live_' + $security.randomString(32)
       writeSecret('maestro_integration_token', raw)
       writeSecret('maestro_token_status', 'active')
       return e.json(200, {
@@ -505,22 +652,51 @@ routerAdd(
 // GET /backend/v1/maestro/summary — resumo do CRM para o Maestro
 // ------------------------------------------------------------
 routerAdd('GET', '/backend/v1/maestro/summary', (e) => {
-  const blocked = guard(e)
-  if (blocked) return blocked
+  var queryToken = (e.request.url.query().get('token') || '').trim()
+  var headerAuth = (e.request.header.get('Authorization') || '').trim()
+  var headerCustom = (e.request.header.get('x-maestro-token') || '').trim()
+  var providedToken = queryToken || headerCustom
+  if (!providedToken && headerAuth.indexOf('Bearer ') === 0) {
+    providedToken = headerAuth.substring(7).trim()
+  } else if (!providedToken && headerAuth) {
+    providedToken = headerAuth
+  }
+
+  if (!providedToken) {
+    return e.json(401, {
+      success: false,
+      error: 'Token não fornecido. Envie Authorization: Bearer <token>',
+    })
+  }
+
+  var configuredToken = ''
+  try {
+    var tokenRec = $app.findFirstRecordByData(
+      'integration_secrets',
+      'key',
+      'maestro_integration_token',
+    )
+    configuredToken = (tokenRec.getString('value_text') || '').trim()
+  } catch (_) {}
+
+  if (!configuredToken || providedToken !== configuredToken) {
+    return e.json(401, { success: false, error: 'Token inválido ou expirado.' })
+  }
 
   try {
-    const total = $app.countRecords('registration_leads')
-    const byStatus = []
+    var total = $app.countRecords('registration_leads')
+    var byStatus = []
     try {
-      const rows = arrayOf(new DynamicModel({ status: '', count: 0 }))
+      var rows = arrayOf(new DynamicModel({ status: '', count: 0 }))
       $app
         .db()
         .newQuery(
           'SELECT status, COUNT(*) as count FROM registration_leads GROUP BY status ORDER BY count DESC',
         )
         .all(rows)
-      for (let i = 0; i < rows.length; i++)
+      for (var i = 0; i < rows.length; i++) {
         byStatus.push({ status: rows[i].status, count: rows[i].count })
+      }
     } catch (_) {}
 
     return e.json(200, {
