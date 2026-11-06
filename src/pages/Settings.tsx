@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useAuth } from '@/hooks/use-auth'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, Link } from 'react-router-dom'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -8,7 +8,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { toast } from 'sonner'
 import pb from '@/lib/pocketbase/client'
-import { UploadCloud, X, Sliders, ArrowRight } from 'lucide-react'
+import { UploadCloud, X, Sliders, ArrowRight, ShieldCheck, Trash2 } from 'lucide-react'
 
 function CompanySettings({ user }: { user: any }) {
   const initialAvatarUrl = user?.avatar
@@ -234,6 +234,39 @@ export default function Settings() {
 
       {user?.role === 'company' && <CompanySettings user={user} />}
       {user?.role === 'professional' && <ProfessionalSettings user={user} />}
+
+      {/* Privacidade, termos e exclusão de conta — exigidos pelas lojas.
+          O Google Play exige caminho IN-APP para exclusão, além do link web. */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <ShieldCheck className="h-5 w-5 text-primary" />
+            Privacidade e seus dados
+          </CardTitle>
+          <CardDescription>
+            Consulte como tratamos seus dados ou solicite a exclusão da sua conta.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          <Button variant="outline" className="w-full justify-start gap-2" asChild>
+            <Link to="/politica-de-privacidade">
+              <ShieldCheck className="h-4 w-4" /> Política de Privacidade
+            </Link>
+          </Button>
+          <Button variant="outline" className="w-full justify-start gap-2" asChild>
+            <Link to="/termos-de-uso">Termos de Uso</Link>
+          </Button>
+          <Button
+            variant="ghost"
+            className="w-full justify-start gap-2 text-destructive hover:bg-destructive/10"
+            asChild
+          >
+            <Link to="/excluir-conta">
+              <Trash2 className="h-4 w-4" /> Excluir minha conta e meus dados
+            </Link>
+          </Button>
+        </CardContent>
+      </Card>
       {user?.role === 'patient' && <PatientSettings user={user} />}
       {(user?.role === 'admin' || user?.role === 'medical_director') && (
         <div className="space-y-6">
