@@ -154,10 +154,18 @@ routerAdd('POST', '/backend/v1/n8n-webhook', (e) => {
         if (phone && !existing.getString('phone')) existing.set('phone', phone)
         if (email && !existing.getString('email')) existing.set('email', email)
         if (messageText || rawDate) {
-          var meta = existing.get('metadata') || {}
-          if (messageText) meta.maestro_message = messageText
-          if (rawDate) meta.maestro_date = rawDate
-          existing.set('metadata', meta)
+          // metadata pode vir como mapa Go (não aceita set de propriedade direto
+          // quando vazio vem como slice). Reconstruímos um objeto plano.
+          var metaIn = existing.get('metadata')
+          var metaOut = {}
+          if (metaIn && typeof metaIn === 'object' && !Array.isArray(metaIn)) {
+            for (var mk in metaIn) {
+              if (Object.prototype.hasOwnProperty.call(metaIn, mk)) metaOut[mk] = metaIn[mk]
+            }
+          }
+          if (messageText) metaOut.maestro_message = messageText
+          if (rawDate) metaOut.maestro_date = rawDate
+          existing.set('metadata', metaOut)
         }
         $app.save(existing)
         return {
