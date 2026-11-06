@@ -13,8 +13,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="V MED" />
     
-    <!-- PWA Web App Manifest -->
-    <link rel="manifest" href="/manifest.webmanifest" />
+    <!-- PWA Web App Manifest (manifest.json: o webmanifest e servido como octet-stream) -->
+    <link rel="manifest" href="/manifest.json" />
     
     <!-- PWA Icons -->
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192x192.png" />
@@ -23,7 +23,12 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="shortcut icon" href="/favicon.png" />
     
-    <meta property="og:image" content="/og-image.png" />
+    <meta property="og:image" content="https://www.vmedbrasil.com/og-image.png" />
+    <meta property="og:title" content="V MED Brasil — Plataforma de Saúde Integrada" />
+    <meta property="og:description" content="Telemedicina, agendamento de consultas e gestão de benefícios de saúde." />
+    <meta property="og:type" content="website" />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://www.vmedbrasil.com/" />
 
     <!-- Service Worker Registration for immediate bot detection & PWA support -->
     <script>
