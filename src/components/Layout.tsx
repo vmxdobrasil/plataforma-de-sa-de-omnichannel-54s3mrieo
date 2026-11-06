@@ -200,6 +200,13 @@ const navItems = [
     masterOnly: true,
   },
   {
+    title: 'Integração Maestro',
+    icon: Bot,
+    url: '/admin/maestro',
+    roles: ['medical_director', 'admin'],
+    masterOnly: true,
+  },
+  {
     title: 'Recursos Play Store',
     icon: PlaySquare,
     url: '/store-assets',
