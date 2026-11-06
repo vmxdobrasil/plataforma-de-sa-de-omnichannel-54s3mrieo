@@ -82,6 +82,7 @@ import B2CLanding from './pages/B2CLanding'
 import TermsOfUse from './pages/TermsOfUse'
 import PrivacyPolicy from './pages/PrivacyPolicy'
 import StoreAssets from './pages/StoreAssets'
+import DeleteAccount from './pages/DeleteAccount'
 
 const EntryPoint = () => {
   const { user, loading } = useAuth()
@@ -239,6 +240,8 @@ const AppRoutes = () => {
         <Route path="/landing" element={<B2CLanding />} />
         <Route path="/termos-de-uso" element={<TermsOfUse />} />
         <Route path="/politica-de-privacidade" element={<PrivacyPolicy />} />
+        <Route path="/excluir-conta" element={<DeleteAccount />} />
+        <Route path="/delete-account" element={<DeleteAccount />} />
         <Route path="/store-assets" element={<StoreAssets />} />
         <Route path="/register" element={<RegistrationPortal />} />
         <Route path="/register/company" element={<CompanyRegistration />} />{' '}
