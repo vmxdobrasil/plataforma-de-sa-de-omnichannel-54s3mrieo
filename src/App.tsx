@@ -78,6 +78,7 @@ import ProfessionalRegistration from './pages/registration/ProfessionalRegistrat
 import AdminLeads from './pages/AdminLeads'
 import AdminCRM from './pages/AdminCRM'
 import AdminMaestro from './pages/AdminMaestro'
+import EquipeBonusPage from './pages/EquipeBonusPage'
 import B2CLanding from './pages/B2CLanding'
 import TermsOfUse from './pages/TermsOfUse'
 import PrivacyPolicy from './pages/PrivacyPolicy'
@@ -297,6 +298,7 @@ const AppRoutes = () => {
               <Route path="/admin/leads" element={<AdminLeads />} />
               <Route path="/admin/crm" element={<AdminCRM />} />
               <Route path="/admin/maestro" element={<AdminMaestro />} />
+              <Route path="/admin/equipe-bonus" element={<EquipeBonusPage />} />
             </Route>
             <Route path="/telemedicine/:id" element={<TelemedicineRoom />} />
             <Route path="/dashboard/social-ai" element={<SocialAI />} />

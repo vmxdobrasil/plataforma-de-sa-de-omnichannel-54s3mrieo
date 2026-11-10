@@ -207,6 +207,13 @@ const navItems = [
     masterOnly: true,
   },
   {
+    title: 'Equipe Bônus',
+    icon: Users,
+    url: '/admin/equipe-bonus',
+    roles: ['medical_director', 'admin'],
+    masterOnly: true,
+  },
+  {
     title: 'Recursos Play Store',
     icon: PlaySquare,
     url: '/store-assets',
