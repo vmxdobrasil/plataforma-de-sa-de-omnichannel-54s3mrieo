@@ -23,6 +23,10 @@ migrate(
     u.setPassword($security.randomString(32))
     u.setVerified(true)
     u.set('name', 'Operação V MED')
+    // `role` é SelectField obrigatório em `users` (values: patient | professional,
+    // definido na 0001). Sem ele o PocketBase rejeita o registro com
+    // "role: cannot be blank".
+    u.set('role', 'patient')
     app.save(u)
   },
   (app) => {
