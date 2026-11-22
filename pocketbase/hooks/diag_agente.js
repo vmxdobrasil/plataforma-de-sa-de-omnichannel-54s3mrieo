@@ -1,11 +1,11 @@
 // Diagnóstico: o agente health-bi responde usando a memória que está em
 // `processing`? Um hook temporário com segredo executa o agente sem sessão.
 //
-// Responde em GET /backend/v1/_diag/agente — protegido por SELFTEST_KEY.
+// Responde em GET /backend/v1/diag/agente — protegido por SELFTEST_KEY.
 // Este arquivo deve ser APAGADO depois do teste.
 routerAdd(
   'GET',
-  '/backend/v1/_diag/agente',
+  '/backend/v1/diag/agente',
   (e) => {
     const chave = $secrets.get('SELFTEST_KEY')
     if (!chave || e.request.header.get('X-Selftest') !== chave) {
