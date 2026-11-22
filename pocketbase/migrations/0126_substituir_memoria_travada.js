@@ -1,14 +1,14 @@
 migrate(
   (app) => {
-    // Substitui as fontes de memória TRAVADAS em `processing`.
+    // Destrava as fontes de memória presas em `processing`.
     //
-    // A tentativa anterior (0125) regravava o payload da fonte existente. Não
-    // funcionou: o registro continua em `processing` desde 10/11. O índice não é
-    // reconstruído ao salvar o mesmo registro — precisa de uma fonte NOVA, para
-    // que a indexação comece do zero.
+    // Histórico das tentativas:
+    // 0125 regravou o payload mantendo o status — não reindexou.
+    // 0126 (primeira versão) tentou criar fonte nova — falhou no índice único
+    //   de `agent_id`: um agente tem UMA fonte por payload.
     //
-    // Aqui: para cada fonte presa em `processing`, cria uma fonte nova com o
-    // mesmo texto e apaga a antiga. O conteúdo é preservado; só o índice muda.
+    // Nada de duplicar: a fonte é a mesma, o que muda é o status. Devolver para
+    // `pending` faz o indexador pegar o conteúdo de novo, do zero.
     const fontes = app.findCollectionByNameOrId('_agent_memory_sources')
 
     let travadas = []
@@ -21,21 +21,13 @@ migrate(
     }
 
     for (let i = 0; i < travadas.length; i++) {
-      const velha = travadas[i]
-      const payload = velha.get('payload')
-      if (!payload) continue
-
-      const nova = new Record(fontes)
-      nova.set('agent_id', velha.get('agent_id'))
-      nova.set('type', velha.get('type') || 'text')
-      nova.set('status', 'pending')
-      nova.set('payload', payload)
-      app.save(nova)
-
-      app.delete(velha)
+      const r = travadas[i]
+      r.set('status', 'pending')
+      r.set('error', '')
+      app.save(r)
     }
   },
   () => {
-    // down: as fontes novas são equivalentes às antigas em conteúdo.
+    // down: reindexar é idempotente e não altera conteúdo.
   },
 )
